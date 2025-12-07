@@ -1,0 +1,297 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <DHT.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <ESP32Servo.h>
+
+// ================= WIFI =================
+#define WIFI_SSID       "CHIEN_tq_1_5G"
+#define WIFI_PASSWORD   "Chiendeptrai1"
+
+// ================= FIREBASE ===============
+String FIREBASE_HOST = "https://smarthome-8348f-default-rtdb.firebaseio.com";
+
+// ================= HARDWARE PIN ===========
+#define SERVO_DOOR_PIN  18
+#define SERVO_ROOF_PIN  19
+
+#define LED_PK          5
+#define GAS_PIN         36
+#define BUZZER_PIN      14
+#define RAIN_PIN        34
+
+#define LED_PN1         25
+#define QUAT_PN1        33
+
+#define LED_PN2         26
+#define DHT_PN2_PIN     27
+#define SDA_PIN         21
+#define SCL_PIN         22
+
+// ===== BUTTON PINS =====
+#define BTN_PK          32
+#define BTN_PN1_LED     12
+#define BTN_PN1_FAN     13
+#define BTN_PN2_LED     23
+#define BTN_AC          4
+
+// ================= OBJECTS =================
+Servo doorServo;
+Servo roofServo;
+DHT dht_pn2(DHT_PN2_PIN, DHT11);
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// ================= STATE =================
+String currentUser = "";
+String lastUser = "";
+
+bool isRain = false;
+float temp_pn2 = 0;
+
+// Device states
+bool pkLightState = false;
+bool pn1LightState = false;
+bool pn1FanState = false;
+bool pn2LightState = false;
+bool acState = false;
+
+// Timers
+unsigned long t_sensor = 0;
+unsigned long t_fb = 0;
+
+// AUTO CLOSE DOOR
+bool doorIsOpen = false;
+unsigned long doorOpenTime = 0;
+
+// ================= BUTTON ISR FLAGS =================
+volatile bool btnPK_flag = false;
+volatile bool btnPN1L_flag = false;
+volatile bool btnPN1F_flag = false;
+volatile bool btnPN2L_flag = false;
+volatile bool btnAC_flag = false;
+
+unsigned long lastBtn = 0;
+
+// ================= BUTTON ISR =================
+void IRAM_ATTR setFlag(volatile bool &flag){
+  if (millis() - lastBtn > 250){
+    flag = true;
+    lastBtn = millis();
+  }
+}
+
+void IRAM_ATTR isrPK(){ setFlag(btnPK_flag); }
+void IRAM_ATTR isrPN1L(){ setFlag(btnPN1L_flag); }
+void IRAM_ATTR isrPN1F(){ setFlag(btnPN1F_flag); }
+void IRAM_ATTR isrPN2L(){ setFlag(btnPN2L_flag); }
+void IRAM_ATTR isrAC(){ setFlag(btnAC_flag); }
+
+// ================= FIREBASE READ =================
+String getUser() {
+  HTTPClient http;
+  http.begin(FIREBASE_HOST + "/active_user/name.json");
+
+  int code = http.GET();
+
+  if (code == 200) {
+    String payload = http.getString();
+    payload.trim();
+    payload.replace("\"", "");
+    Serial.print("[FB] User = ");
+    Serial.println(payload);
+    http.end();
+    return payload;
+  }
+
+  http.end();
+  return currentUser;
+}
+
+// ================= SENSORS =================
+void readTemp() {
+  temp_pn2 = dht_pn2.readTemperature();
+  if (!isnan(temp_pn2)) {
+    Serial.printf("[TEMP] PN2 = %.1f C\n", temp_pn2);
+  }
+}
+
+void readRain() {
+  int v = analogRead(RAIN_PIN);
+  isRain = (v > 1000);
+  Serial.printf("[RAIN] %d → %s\n", v, isRain ? "🌧" : "☀");
+
+  roofServo.write(isRain ? 0 : 90);
+}
+
+void readGas() {
+  int v = analogRead(GAS_PIN);
+  digitalWrite(BUZZER_PIN, (v > 1500));
+  Serial.printf("[GAS] %d\n", v);
+}
+
+// ================= OUTPUT =================
+void updateOutputs() {
+  digitalWrite(LED_PK, pkLightState);
+  digitalWrite(LED_PN1, pn1LightState);
+  digitalWrite(QUAT_PN1, pn1FanState ? LOW : HIGH);
+  digitalWrite(LED_PN2, pn2LightState);
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  if (acState) {
+    lcd.print("AC: ");
+    lcd.print(temp_pn2 - 5);
+    lcd.print("C");
+  } else {
+    lcd.print("AC OFF");
+  }
+
+  Serial.printf("[OUT] PK=%d P1L=%d P1F=%d P2L=%d AC=%d\n",
+    pkLightState, pn1LightState, pn1FanState, pn2LightState, acState);
+}
+
+// ================= HANDLE BUTTONS =================
+void checkButtons() {
+  if(btnPK_flag){
+    btnPK_flag = false;
+    pkLightState = !pkLightState;
+    Serial.println("[BTN] PK");
+  }
+
+  if(btnPN1L_flag){
+    btnPN1L_flag = false;
+    pn1LightState = !pn1LightState;
+    Serial.println("[BTN] PN1 LED");
+  }
+
+  if(btnPN1F_flag){
+    btnPN1F_flag = false;
+    pn1FanState = !pn1FanState;
+    Serial.println("[BTN] PN1 FAN");
+  }
+
+  if(btnPN2L_flag){
+    btnPN2L_flag = false;
+    pn2LightState = !pn2LightState;
+    Serial.println("[BTN] PN2 LED");
+  }
+
+  if(btnAC_flag){
+    btnAC_flag = false;
+    acState = !acState;
+    Serial.println("[BTN] AC");
+  }
+
+  updateOutputs();
+}
+
+// ================= APPLY USER LOGIC =================
+void applyUserLogic(String u) {
+  if (u == lastUser) return;
+  lastUser = u;
+
+  Serial.printf("[LOGIC] Handle user: %s\n", u.c_str());
+
+  if (u == "user01") {
+    pkLightState = true;
+    pn1LightState = true;
+    pn1FanState = true;
+
+    doorServo.write(0);
+    doorIsOpen = true;
+    doorOpenTime = millis();
+  }
+  else if (u == "user02") {
+    pkLightState = true;
+    pn2LightState = true;
+    acState = true;
+
+    doorServo.write(0);
+    doorIsOpen = true;
+    doorOpenTime = millis();
+  }
+
+  updateOutputs();
+}
+
+// ================= INIT =================
+void initHW() {
+  pinMode(LED_PK, OUTPUT);
+  pinMode(LED_PN1, OUTPUT);
+  pinMode(LED_PN2, OUTPUT);
+  pinMode(QUAT_PN1, OUTPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+
+  digitalWrite(QUAT_PN1, HIGH);
+
+  // Servos
+  doorServo.attach(SERVO_DOOR_PIN, 500, 2400);
+  roofServo.attach(SERVO_ROOF_PIN, 500, 2400);
+
+  doorServo.write(180);
+  roofServo.write(90);
+
+  Wire.begin(SDA_PIN, SCL_PIN);
+  lcd.init();
+  lcd.backlight();
+  dht_pn2.begin();
+
+  // Buttons
+  pinMode(BTN_PK, INPUT_PULLUP);
+  pinMode(BTN_PN1_LED, INPUT_PULLUP);
+  pinMode(BTN_PN1_FAN, INPUT_PULLUP);
+  pinMode(BTN_PN2_LED, INPUT_PULLUP);
+  pinMode(BTN_AC, INPUT_PULLUP);
+
+  attachInterrupt(BTN_PK, isrPK, FALLING);
+  attachInterrupt(BTN_PN1_LED, isrPN1L, FALLING);
+  attachInterrupt(BTN_PN1_FAN, isrPN1F, FALLING);
+  attachInterrupt(BTN_PN2_LED, isrPN2L, FALLING);
+  attachInterrupt(BTN_AC, isrAC, FALLING);
+
+  Serial.println("[HW] OK");
+}
+
+void initWiFi() {
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.print("WiFi...");
+  while (WiFi.status() != WL_CONNECTED) {
+    Serial.print(".");
+    delay(150);
+  }
+  Serial.println("Connected!");
+}
+
+// ================= LOOP =================
+void setup() {
+  Serial.begin(115200);
+  initWiFi();
+  initHW();
+  Serial.println("=== READY ===");
+}
+
+void loop() {
+  unsigned long now = millis();
+
+  checkButtons();
+
+  if (doorIsOpen && millis() - doorOpenTime >= 3000) {
+    doorServo.write(180);
+    doorIsOpen = false;
+    Serial.println("[DOOR] Auto closed after 3s");
+  }
+
+  if (now - t_sensor >= 1000) {
+    t_sensor = now;
+    readTemp();
+    readGas();
+    readRain();
+  }
+
+  if (now - t_fb >= 800) {
+    t_fb = now;
+    String u = getUser();
+    if (u != "" && u != "0") applyUserLogic(u);
+  }
+}

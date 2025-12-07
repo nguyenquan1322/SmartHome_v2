@@ -144,6 +144,94 @@ class FirebaseController:
         except Exception as e:
             print(f"[ERROR] Failed to get devices status: {e}")
             return None
+    
+    def log_check_in(self, user_id: str, person_name: str):
+        """
+        Log check-in (quét vào)
+        Args:
+            user_id: ID người dùng (user01, user02)
+            person_name: Tên người
+        """
+        if not self.initialized:
+            return False
+        
+        try:
+            timestamp = time.time()
+            log_data = {
+                'user_id': user_id,
+                'person_name': person_name,
+                'type': 'check_in',
+                'timestamp': timestamp,
+                'time_str': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(timestamp))
+            }
+            
+            # Lưu log vào /attendance_logs/{user_id}
+            success = self._firebase_request('POST', f'attendance_logs/{user_id}', log_data)
+            
+            if success:
+                print(f"[✅] Check-IN: {person_name} ({user_id})")
+                return True
+            return False
+            
+        except Exception as e:
+            print(f"[ERROR] Failed to log check-in: {e}")
+            return False
+    
+    def log_check_out(self, user_id: str, person_name: str):
+        """
+        Log check-out (quét ra)
+        Args:
+            user_id: ID người dùng (user01, user02)
+            person_name: Tên người
+        """
+        if not self.initialized:
+            return False
+        
+        try:
+            timestamp = time.time()
+            log_data = {
+                'user_id': user_id,
+                'person_name': person_name,
+                'type': 'check_out',
+                'timestamp': timestamp,
+                'time_str': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(timestamp))
+            }
+            
+            # Lưu log vào /attendance_logs/{user_id}
+            success = self._firebase_request('POST', f'attendance_logs/{user_id}', log_data)
+            
+            if success:
+                print(f"[🚪] Check-OUT: {person_name} ({user_id})")
+                return True
+            return False
+            
+        except Exception as e:
+            print(f"[ERROR] Failed to log check-out: {e}")
+            return False
+    
+    def get_attendance_logs(self, user_id: Optional[str] = None) -> Optional[dict]:
+        """
+        Lấy lịch sử check-in/check-out
+        Args:
+            user_id: Lấy log của user cụ thể, None = tất cả
+        Returns:
+            Dict log hoặc None
+        """
+        if not self.initialized:
+            return None
+        
+        try:
+            if user_id:
+                url = f"{self.database_url}/attendance_logs/{user_id}.json"
+            else:
+                url = f"{self.database_url}/attendance_logs.json"
+            
+            response = requests.get(url, timeout=5)
+            response.raise_for_status()
+            return response.json()
+        except Exception as e:
+            print(f"[ERROR] Failed to get attendance logs: {e}")
+            return None
 
 
 # Example usage

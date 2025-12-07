@@ -11,12 +11,17 @@ SmartHome/
 ├── face_register_simple.py      # Đăng ký (100 dòng)
 ├── camera_simple.py             # Camera (40 dòng)
 ├── user_mapping.py              # Map user01/user02
-├── firebase_controller.py       # Firebase integration
+├── firebase_controller.py       # Firebase integration + Check-in/out
 ├── firebase_config.json         # Firebase URL
 ├── requirements.txt             # Dependencies
 ├── install.sh / install.bat     # Cài đặt (Linux/Windows)
 ├── run.sh / run.bat             # Chạy (Linux/Windows)
-└── reset.bat                    # Reset database (Windows)
+├── reset.bat                    # Reset database (Windows)
+└── web/                         # 🌐 Web Dashboard
+    ├── index.html               # Giao diện chính
+    ├── style.css                # CSS styling
+    ├── app.js                   # JavaScript (Firebase)
+    └── WEB_GUIDE.md             # Hướng dẫn web
 ```
 
 ## 🚀 Cài đặt
@@ -78,6 +83,14 @@ self.min_votes = 3      # Cần 3/5 votes
 
 Xem `ESP32_FIREBASE_GUIDE.md` để tích hợp ESP32
 
+## 🌐 Web Dashboard
+
+Xem `web/WEB_GUIDE.md` để sử dụng web dashboard:
+- Xem trạng thái thiết bị real-time
+- Xem lịch sử ra/vào
+- Giao diện đẹp, hiện đại
+- Không cần cài đặt, chỉ mở file HTML
+
 ## 📊 Specs
 
 - **Code**: 250 dòng (vs 1,538 dòng DeepFace)
@@ -92,6 +105,8 @@ Xem `ESP32_FIREBASE_GUIDE.md` để tích hợp ESP32
 - ✅ Firebase ready
 - ✅ User mapping (user01/user02)
 - ✅ Không nhận tường/vật thể
+- ✅ **Check-in/Check-out tự động** (quét vào/ra)
+- ✅ **Web Dashboard** (xem real-time + lịch sử)
 
 ---
 

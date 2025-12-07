@@ -32,8 +32,8 @@ class FaceRecognizer:
         # Convert BGR to RGB
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         
-        # Resize for speed
-        small = cv2.resize(rgb, (0, 0), fx=0.25, fy=0.25)
+        # Resize for speed (giảm xuống 0.2 để nhanh hơn cho 60 FPS)
+        small = cv2.resize(rgb, (0, 0), fx=0.2, fy=0.2)
         
         # Detect + encode
         locations = face_recognition.face_locations(small, model="hog")
@@ -44,8 +44,8 @@ class FaceRecognizer:
                 self.history.pop(0)
             return self.draw_faces(frame, []), []
         
-        # Scale back
-        locations = [(t*4, r*4, b*4, l*4) for (t, r, b, l) in locations]
+        # Scale back (từ 0.2 lên 5x)
+        locations = [(t*5, r*5, b*5, l*5) for (t, r, b, l) in locations]
         encodings = face_recognition.face_encodings(rgb, locations)
         
         faces = []

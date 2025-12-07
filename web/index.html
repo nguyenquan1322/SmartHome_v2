@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Home Dashboard</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header class="header">
+            <h1>🏠 Smart Home Dashboard</h1>
+            <div class="connection-status">
+                <span class="status-dot" id="statusDot"></span>
+                <span id="statusText">Đang kết nối...</span>
+            </div>
+        </header>
+
+        <!-- Devices Section - ĐƠN GIẢN -->
+        <section class="devices-section-simple">
+            <h2>🔌 Điều Khiển Thiết Bị</h2>
+            
+            <!-- Phòng Khách -->
+            <div class="room-card">
+                <h3>📺 Phòng Khách</h3>
+                <div class="device-item">
+                    <span class="device-name">💡 Đèn</span>
+                    <label class="switch">
+                        <input type="checkbox" id="pk_light">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Phòng Ngủ 1 -->
+            <div class="room-card">
+                <h3>🛏️ Phòng Ngủ 1</h3>
+                <div class="device-item">
+                    <span class="device-name">💡 Đèn</span>
+                    <label class="switch">
+                        <input type="checkbox" id="pn1_light">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+                <div class="device-item">
+                    <span class="device-name">🌀 Quạt</span>
+                    <label class="switch">
+                        <input type="checkbox" id="pn1_fan">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Phòng Ngủ 2 -->
+            <div class="room-card">
+                <h3>🛏️ Phòng Ngủ 2</h3>
+                <div class="device-item">
+                    <span class="device-name">💡 Đèn</span>
+                    <label class="switch">
+                        <input type="checkbox" id="pn2_light">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+                <div class="device-item">
+                    <span class="device-name">❄️ Điều Hòa</span>
+                    <label class="switch">
+                        <input type="checkbox" id="ac">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+            </div>
+        </section>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <p>🔄 Cập nhật: <span id="lastUpdate">--:--:--</span></p>
+        </footer>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

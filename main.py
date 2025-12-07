@@ -186,7 +186,7 @@ class ManagementDialog(QDialog):
         self.name_input.setPlaceholderText("Enter name to register...")
         register_layout.addWidget(self.name_input)
         
-        self.register_btn = QPushButton("📝 Register")
+        self.register_btn = QPushButton("Register")
         self.register_btn.clicked.connect(self.start_registration)
         register_layout.addWidget(self.register_btn)
         layout.addLayout(register_layout)
@@ -218,7 +218,7 @@ class ManagementDialog(QDialog):
         
         # Delete button
         delete_layout = QHBoxLayout()
-        self.delete_btn = QPushButton("🗑️ Delete Selected")
+        self.delete_btn = QPushButton("Delete Selected")
         self.delete_btn.setObjectName("deleteBtn")
         self.delete_btn.clicked.connect(self.delete_face)
         delete_layout.addWidget(self.delete_btn)
@@ -338,9 +338,24 @@ class FaceRecognitionApp(QMainWindow):
             except Exception as e:
                 print(f"[WARN] Firebase error: {e} - Smart home features disabled")
         
-        # Track last detected user_id (tránh spam Firebase)
-        self.last_detected_user_id = None
-        self.last_detection_time = 0
+        # Recognition state machine
+        self.recognition_state = "IDLE"  # IDLE, SHOWING
+        self.cooldown_start_time = 0
+        self.cooldown_duration = 3.0  # 3 giây
+        
+        # Current detection
+        self.current_detected_name = None
+        self.current_detected_user_id = None
+        self.current_face_image = None
+        
+        # Check-in/out tracking
+        self.user_status = {}  # {user_id: True=checkedin, False=checkedout}
+        self.active_user_on_firebase = None  # User đang active trên Firebase
+        
+        # FPS tracking
+        self.fps_counter = 0
+        self.fps_time = time.time()
+        self.current_fps = 0
         
         # Timer
         self.timer = QTimer()
@@ -369,15 +384,21 @@ class FaceRecognitionApp(QMainWindow):
         
         # === HEADER ===
         header_layout = QHBoxLayout()
-        title = QLabel("Face Recognition System")
-        title.setFont(QFont("Arial", 20, QFont.Bold))
+        title = QLabel("Smart Home - Face Recognition")
+        title.setFont(QFont("Arial", 24, QFont.Bold))
         title.setStyleSheet("color: #00ff00; padding: 10px;")
         header_layout.addWidget(title)
         
         header_layout.addStretch()
         
+        # FPS Label
+        self.fps_label = QLabel("FPS: --")
+        self.fps_label.setFont(QFont("Arial", 12, QFont.Bold))
+        self.fps_label.setStyleSheet("color: #00ff00; padding: 10px;")
+        header_layout.addWidget(self.fps_label)
+        
         # Management button
-        self.manage_btn = QPushButton("⚙️ Management")
+        self.manage_btn = QPushButton("Management")
         self.manage_btn.setFont(QFont("Arial", 12, QFont.Bold))
         self.manage_btn.setStyleSheet("""
             QPushButton {
@@ -395,7 +416,7 @@ class FaceRecognitionApp(QMainWindow):
         header_layout.addWidget(self.manage_btn)
         
         # Cancel registration button (hidden initially)
-        self.cancel_reg_btn = QPushButton("❌ Cancel Registration")
+        self.cancel_reg_btn = QPushButton("Cancel Registration")
         self.cancel_reg_btn.setFont(QFont("Arial", 12, QFont.Bold))
         self.cancel_reg_btn.setStyleSheet("""
             QPushButton {
@@ -415,42 +436,87 @@ class FaceRecognitionApp(QMainWindow):
         
         main_layout.addLayout(header_layout)
         
-        # === CAMERA PREVIEW (DÀI HƠN) ===
+        # === CAMERA + INFO LAYOUT ===
+        camera_info_layout = QHBoxLayout()
+        
+        # Camera preview
         self.video_label = QLabel()
-        self.video_label.setFixedSize(1150, 600)  # Dài hơn
+        self.video_label.setFixedSize(850, 650)
         self.video_label.setStyleSheet("""
             QLabel {
                 background-color: #0a0a0a;
-                border: 3px solid #333;
+                border: 3px solid #00ff00;
                 border-radius: 10px;
             }
         """)
         self.video_label.setAlignment(Qt.AlignCenter)
-        self.video_label.setText("🎥 Initializing Camera...")
-        main_layout.addWidget(self.video_label, alignment=Qt.AlignCenter)
+        self.video_label.setText("Initializing Camera...")
+        camera_info_layout.addWidget(self.video_label)
         
-        # === TÊN (PHÍA DƯỚI) ===
-        # Tên người nhận diện
-        self.name_label = QLabel("Waiting for faces...")
+        # Right side - Info panel
+        info_panel = QVBoxLayout()
+        
+        # Face preview
+        self.face_preview_label = QLabel()
+        self.face_preview_label.setFixedSize(280, 280)
+        self.face_preview_label.setStyleSheet("""
+            QLabel {
+                background-color: #1a1a1a;
+                border: 2px solid #00ff00;
+                border-radius: 10px;
+            }
+        """)
+        self.face_preview_label.setAlignment(Qt.AlignCenter)
+        self.face_preview_label.setText("No Face")
+        info_panel.addWidget(self.face_preview_label)
+        
+        info_panel.addSpacing(20)
+        
+        # Name label
+        self.name_label = QLabel("Waiting...")
         self.name_label.setAlignment(Qt.AlignCenter)
-        self.name_label.setFont(QFont("Arial", 28, QFont.Bold))
+        self.name_label.setFont(QFont("Arial", 24, QFont.Bold))
         self.name_label.setStyleSheet("""
             QLabel {
                 color: #888;
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #1a1a1a, stop:1 #2a2a2a);
-                padding: 20px;
+                background-color: #1a1a1a;
+                padding: 15px;
                 border-radius: 10px;
                 border: 2px solid #333;
             }
         """)
-        main_layout.addWidget(self.name_label)
+        self.name_label.setWordWrap(True)
+        info_panel.addWidget(self.name_label)
+        
+        info_panel.addSpacing(10)
+        
+        # Check-in/out status
+        self.checkinout_label = QLabel("Chưa có ai")
+        self.checkinout_label.setAlignment(Qt.AlignCenter)
+        self.checkinout_label.setFont(QFont("Arial", 16, QFont.Bold))
+        self.checkinout_label.setStyleSheet("""
+            QLabel {
+                color: #666;
+                background-color: #1a1a1a;
+                padding: 15px;
+                border-radius: 8px;
+                border: 2px solid #444;
+            }
+        """)
+        self.checkinout_label.setWordWrap(True)
+        info_panel.addWidget(self.checkinout_label)
+        
+        info_panel.addStretch()
+        
+        camera_info_layout.addLayout(info_panel)
+        main_layout.addLayout(camera_info_layout)
+        
         
         # Status label
         self.status_label = QLabel("System Ready")
         self.status_label.setAlignment(Qt.AlignCenter)
-        self.status_label.setFont(QFont("Arial", 11))
-        self.status_label.setStyleSheet("color: #888; padding: 5px;")
+        self.status_label.setFont(QFont("Arial", 12))
+        self.status_label.setStyleSheet("color: #00ff00; padding: 5px;")
         main_layout.addWidget(self.status_label)
     
     def open_management(self):
@@ -490,7 +556,7 @@ class FaceRecognitionApp(QMainWindow):
                 font-weight: bold;
             }
         """)
-        self.status_label.setText(f"📝 Registering: {name}...")
+        self.status_label.setText(f"Registering: {name}...")
         self.status_label.setStyleSheet("color: #ff9900; padding: 5px;")
         
         # Start registration thread
@@ -627,123 +693,233 @@ class FaceRecognitionApp(QMainWindow):
             camera_opened = self.camera_manager.open_camera(0)
         
         if camera_opened:
-            self.timer.start(33)  # 33ms = 30 FPS (MƯỢT)
-            self.status_label.setText("✅ Camera running - Auto recognition ON")
+            self.timer.start(16)  # 60 FPS
+            self.status_label.setText("Camera running - Recognition ON")
             self.status_label.setStyleSheet("color: #00ff00; padding: 5px;")
         else:
             self.status_label.setText("❌ Failed to open camera")
             self.status_label.setStyleSheet("color: #ff0000; padding: 5px;")
     
     def update_frame(self):
-        """Cập nhật frame - Tự động nhận diện (Simple version)"""
+        """Cập nhật frame - State machine cho recognition"""
         ret, frame = self.camera_manager.read_frame()
         if not ret or frame is None:
-            self.video_label.setText("❌ Camera Error")
+            self.video_label.setText("Camera Error")
             return
+        
+        # Calculate FPS
+        self.fps_counter += 1
+        current_time = time.time()
+        if current_time - self.fps_time >= 1.0:
+            self.current_fps = self.fps_counter
+            self.fps_label.setText(f"FPS: {self.current_fps}")
+            self.fps_counter = 0
+            self.fps_time = current_time
         
         # Nếu đang đăng ký, chỉ hiển thị frame
         if self.is_registering:
+            height, width, channel = frame.shape
+            bytes_per_line = 3 * width
+            q_image = QImage(frame.data, width, height, bytes_per_line, QImage.Format_RGB888).rgbSwapped()
+            pixmap = QPixmap.fromImage(q_image)
+            scaled = pixmap.scaled(self.video_label.width(), self.video_label.height(), 
+                                  Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self.video_label.setPixmap(scaled)
             return
         
-        # TỰ ĐỘNG NHẬN DIỆN (Simple version - đã có draw)
-        display_frame, face_info_list = self.face_recognizer.process_frame(frame.copy())
-        
-        # Lấy danh sách tên được nhận diện
-        detected_names = []
-        has_unknown = False
-        
-        for face_info in face_info_list:
-            name = face_info.get("name", "Unknown")
-            if name == "Unknown":
-                has_unknown = True
-            elif name not in detected_names:
-                detected_names.append(name)
-        
-        # FIREBASE: Map tên → user01/user02 → gửi active_user
-        if self.firebase_controller and self.firebase_controller.initialized:
-            current_time = time.time()
+        # STATE MACHINE
+        if self.recognition_state == "IDLE":
+            # Đang nhận diện
+            display_frame, face_info_list = self.face_recognizer.process_frame(frame.copy())
             
-            # Nếu có người được nhận diện
-            if len(detected_names) > 0:
-                person_name = detected_names[0]
+            if len(face_info_list) > 0:
+                face_info = face_info_list[0]
+                detected_name = face_info.get("name", "Unknown")
                 
-                # Map tên → user_id (user01 hoặc user02)
-                user_id = self.user_mapping.get_user_id(person_name)
-                
-                if user_id:
-                    # Chỉ gửi khi user_id mới hoặc sau 5 giây
-                    if (user_id != self.last_detected_user_id or 
-                        current_time - self.last_detection_time > 5):
-                        self.firebase_controller.set_active_user(user_id)
-                        self.last_detected_user_id = user_id
-                        self.last_detection_time = current_time
-                else:
-                    # Người này chưa được map
-                    if self.last_detected_user_id is not None:
-                        if current_time - self.last_detection_time > 3:
-                            self.firebase_controller.set_active_user(None)
-                            self.last_detected_user_id = None
-                            self.last_detection_time = 0
+                if detected_name != "Unknown":
+                    # Nhận diện được → Xử lý
+                    self.current_detected_name = detected_name
+                    user_id = self.user_mapping.get_user_id(detected_name)
+                    self.current_detected_user_id = user_id
+                    
+                    # Cắt ảnh khuôn mặt
+                    # face_info["location"] format: (x, y, w, h) - ĐÃ ĐƯỢC SCALE x5
+                    if "location" in face_info:
+                        x, y, w, h = face_info["location"]
+                        
+                        # Padding
+                        padding = 60
+                        h_frame, w_frame = frame.shape[:2]
+                        y1 = max(0, y - padding)
+                        y2 = min(h_frame, y + h + padding)
+                        x1 = max(0, x - padding)
+                        x2 = min(w_frame, x + w + padding)
+                        
+                        # Cắt từ frame GỐC
+                        face_crop = frame[y1:y2, x1:x2].copy()
+                        
+                        print(f"[DEBUG] location: x={x} y={y} w={w} h={h}")
+                        print(f"[DEBUG] crop: y1={y1} y2={y2} x1={x1} x2={x2}")
+                        print(f"[DEBUG] face_crop.shape: {face_crop.shape if face_crop.size > 0 else 'empty'}")
+                        
+                        if face_crop.size > 0 and face_crop.shape[0] > 10 and face_crop.shape[1] > 10:
+                            # Convert BGR to RGB
+                            face_crop_rgb = cv2.cvtColor(face_crop, cv2.COLOR_BGR2RGB)
+                            
+                            h_crop, w_crop, ch = face_crop_rgb.shape
+                            bytes_per_line = ch * w_crop
+                            q_img = QImage(face_crop_rgb.data, w_crop, h_crop, bytes_per_line, 
+                                          QImage.Format_RGB888)
+                            
+                            if not q_img.isNull():
+                                pixmap = QPixmap.fromImage(q_img)
+                                scaled = pixmap.scaled(280, 280, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                                self.face_preview_label.setPixmap(scaled)
+                                self.face_preview_label.setStyleSheet("""
+                                    QLabel {
+                                        background-color: #1a1a1a;
+                                        border: 2px solid #00ff00;
+                                        border-radius: 10px;
+                                    }
+                                """)
+                                print(f"[SUCCESS] Preview updated! Size: {w_crop}x{h_crop}")
+                            else:
+                                print("[ERROR] QImage is NULL!")
+                        else:
+                            print(f"[ERROR] Face crop invalid")
+                    
+                    # Hiển thị tên
+                    self.name_label.setText(detected_name)
+                    self.name_label.setStyleSheet("""
+                        QLabel {
+                            color: #00ff00;
+                            background-color: #1a3a1a;
+                            padding: 15px;
+                            border-radius: 10px;
+                            border: 2px solid #00ff00;
+                        }
+                    """)
+                    
+                    # LOGIC: Toggle check-in/out, nhưng ĐỔI Firebase ngay
+                    if user_id:
+                        is_checked_in = self.user_status.get(user_id, False)
+                        
+                        if not is_checked_in:
+                            # CHECK-IN
+                            self.user_status[user_id] = True
+                            
+                            if self.firebase_controller and self.firebase_controller.initialized:
+                                self.firebase_controller.log_check_in(user_id, detected_name)
+                                # ĐỔI Firebase sang user này (để ESP32 bật đèn tương ứng)
+                                self.firebase_controller.set_active_user(user_id)
+                                self.active_user_on_firebase = user_id
+                            
+                            self.checkinout_label.setText(f"CHECK-IN: {detected_name}")
+                            self.checkinout_label.setStyleSheet("""
+                                QLabel {
+                                    color: white;
+                                    background-color: #2d7a2d;
+                                    padding: 15px;
+                                    border-radius: 8px;
+                                    border: 2px solid #00ff00;
+                                }
+                            """)
+                        else:
+                            # CHECK-OUT (User này xuất hiện lần 2)
+                            self.user_status[user_id] = False
+                            
+                            if self.firebase_controller and self.firebase_controller.initialized:
+                                self.firebase_controller.log_check_out(user_id, detected_name)
+                                # Nếu user này đang active trên Firebase → XÓA
+                                if self.active_user_on_firebase == user_id:
+                                    self.firebase_controller.set_active_user(None)
+                                    self.active_user_on_firebase = None
+                            
+                            self.checkinout_label.setText(f"CHECK-OUT: {detected_name}")
+                            self.checkinout_label.setStyleSheet("""
+                                QLabel {
+                                    color: white;
+                                    background-color: #7a2d2d;
+                                    padding: 15px;
+                                    border-radius: 8px;
+                                    border: 2px solid #ff6666;
+                                }
+                            """)
+                    
+                    # Chuyển sang SHOWING
+                    self.recognition_state = "SHOWING"
+                    self.cooldown_start_time = current_time
             
-            # Nếu không có ai
-            elif self.last_detected_user_id is not None:
-                if current_time - self.last_detection_time > 3:
-                    self.firebase_controller.set_active_user(None)
-                    self.last_detected_user_id = None
-                    self.last_detection_time = 0
+            # Hiển thị camera frame
+            height, width, channel = display_frame.shape
+            bytes_per_line = 3 * width
+            q_image = QImage(display_frame.data, width, height, bytes_per_line, 
+                           QImage.Format_RGB888).rgbSwapped()
+            pixmap = QPixmap.fromImage(q_image)
+            scaled = pixmap.scaled(self.video_label.width(), self.video_label.height(), 
+                                 Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self.video_label.setPixmap(scaled)
         
-        # Hiển thị tên trên label
-        if len(detected_names) > 0:
-            names_text = ", ".join(detected_names)
-            self.name_label.setText(f"👤 {names_text}")
-            self.name_label.setStyleSheet("""
-                QLabel {
-                    color: #00ff00;
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                        stop:0 #1a3a1a, stop:1 #2a4a2a);
-                    padding: 20px;
-                    border-radius: 10px;
-                    border: 2px solid #00ff00;
-                }
-            """)
-        elif has_unknown:
-            self.name_label.setText("⚠️ Unknown")
-            self.name_label.setStyleSheet("""
-                QLabel {
-                    color: #ff9900;
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                        stop:0 #3a2a1a, stop:1 #4a3a2a);
-                    padding: 20px;
-                    border-radius: 10px;
-                    border: 2px solid #ff9900;
-                }
-            """)
-        else:
-            self.name_label.setText("Waiting for faces...")
-            self.name_label.setStyleSheet("""
-                QLabel {
-                    color: #888;
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                        stop:0 #1a1a1a, stop:1 #2a2a2a);
-                    padding: 20px;
-                    border-radius: 10px;
-                    border: 2px solid #333;
-                }
-            """)
-        
-        # Hiển thị frame (đã có vẽ sẵn từ process_frame)
-        height, width, channel = display_frame.shape
-        bytes_per_line = 3 * width
-        q_image = QImage(display_frame.data, width, height, bytes_per_line, QImage.Format_RGB888).rgbSwapped()
-        pixmap = QPixmap.fromImage(q_image)
-        
-        scaled_pixmap = pixmap.scaled(
-            self.video_label.width(), 
-            self.video_label.height(), 
-            Qt.KeepAspectRatio, 
-            Qt.SmoothTransformation
-        )
-        self.video_label.setPixmap(scaled_pixmap)
+        elif self.recognition_state == "SHOWING":
+            # Đang hiển thị kết quả, không nhận diện
+            # Chỉ hiển thị camera frame bình thường
+            height, width, channel = frame.shape
+            bytes_per_line = 3 * width
+            q_image = QImage(frame.data, width, height, bytes_per_line, 
+                           QImage.Format_RGB888).rgbSwapped()
+            pixmap = QPixmap.fromImage(q_image)
+            scaled = pixmap.scaled(self.video_label.width(), self.video_label.height(), 
+                                 Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self.video_label.setPixmap(scaled)
+            
+            # Sau 3s → Xóa và chuyển về IDLE
+            if current_time - self.cooldown_start_time >= self.cooldown_duration:
+                # Xóa ảnh preview
+                self.face_preview_label.clear()
+                self.face_preview_label.setText("No Face")
+                self.face_preview_label.setStyleSheet("""
+                    QLabel {
+                        background-color: #1a1a1a;
+                        border: 2px solid #333;
+                        border-radius: 10px;
+                        color: #888;
+                    }
+                """)
+                
+                # Xóa tên
+                self.name_label.setText("Waiting...")
+                self.name_label.setStyleSheet("""
+                    QLabel {
+                        color: #888;
+                        background-color: #1a1a1a;
+                        padding: 15px;
+                        border-radius: 10px;
+                        border: 2px solid #333;
+                    }
+                """)
+                
+                # Xóa check-in/out label
+                self.checkinout_label.setText("---")
+                self.checkinout_label.setStyleSheet("""
+                    QLabel {
+                        color: #666;
+                        background-color: #1a1a1a;
+                        padding: 15px;
+                        border-radius: 8px;
+                        border: 2px solid #444;
+                    }
+                """)
+                
+                # Reset
+                self.current_detected_name = None
+                self.current_detected_user_id = None
+                self.current_face_image = None
+                
+                # KHÔNG XÓA Firebase (giữ nguyên user đang active)
+                # Chỉ xóa khi check-out
+                
+                # Chuyển về IDLE
+                self.recognition_state = "IDLE"
     
     def closeEvent(self, event):
         """Đóng ứng dụng"""
