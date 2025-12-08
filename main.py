@@ -11,6 +11,7 @@ import cv2
 import time
 import os
 import shutil
+from datetime import datetime
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QLineEdit, QMessageBox, QDialog, QListWidget,
@@ -361,6 +362,11 @@ class FaceRecognitionApp(QMainWindow):
         self.timer = QTimer()
         self.timer.timeout.connect(self.update_frame)
         
+        # DateTime timer
+        self.datetime_timer = QTimer()
+        self.datetime_timer.timeout.connect(self.update_datetime)
+        self.datetime_timer.start(1000)  # Update mỗi giây
+        
         # Quản lý đăng ký
         self.is_registering = False
         self.registration_thread = None
@@ -379,37 +385,82 @@ class FaceRecognitionApp(QMainWindow):
         self.setCentralWidget(main_widget)
         main_layout = QVBoxLayout()
         main_widget.setLayout(main_layout)
-        main_layout.setContentsMargins(15, 15, 15, 15)
-        main_layout.setSpacing(15)
+        main_layout.setContentsMargins(20, 20, 20, 20)
+        main_layout.setSpacing(20)
         
         # === HEADER ===
         header_layout = QHBoxLayout()
-        title = QLabel("Smart Home - Face Recognition")
-        title.setFont(QFont("Arial", 24, QFont.Bold))
-        title.setStyleSheet("color: #00ff00; padding: 10px;")
+        
+        # Title
+        title = QLabel("🏠 Smart Home - Face Recognition")
+        title.setFont(QFont("Segoe UI", 26, QFont.Bold))
+        title.setStyleSheet("""
+            QLabel {
+                color: #00d4ff;
+                padding: 12px 0px;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #00d4ff, stop:1 #00ff88);
+                -webkit-background-clip: text;
+                background-clip: text;
+            }
+        """)
         header_layout.addWidget(title)
         
         header_layout.addStretch()
         
+        # DateTime Label (góc trên phải)
+        self.datetime_label = QLabel()
+        self.datetime_label.setFont(QFont("Segoe UI", 13, QFont.Bold))
+        self.datetime_label.setStyleSheet("""
+            QLabel {
+                color: #ffffff;
+                background-color: rgba(0, 212, 255, 0.15);
+                padding: 12px 20px;
+                border-radius: 12px;
+                border: 2px solid rgba(0, 212, 255, 0.4);
+            }
+        """)
+        self.update_datetime()  # Cập nhật ngay lần đầu
+        header_layout.addWidget(self.datetime_label)
+        
+        header_layout.addSpacing(15)
+        
         # FPS Label
         self.fps_label = QLabel("FPS: --")
-        self.fps_label.setFont(QFont("Arial", 12, QFont.Bold))
-        self.fps_label.setStyleSheet("color: #00ff00; padding: 10px;")
+        self.fps_label.setFont(QFont("Segoe UI", 12, QFont.Bold))
+        self.fps_label.setStyleSheet("""
+            QLabel {
+                color: #00ff88;
+                background-color: rgba(0, 255, 136, 0.1);
+                padding: 10px 18px;
+                border-radius: 10px;
+                border: 2px solid rgba(0, 255, 136, 0.3);
+            }
+        """)
         header_layout.addWidget(self.fps_label)
+        
+        header_layout.addSpacing(15)
         
         # Management button
         self.manage_btn = QPushButton("Management")
-        self.manage_btn.setFont(QFont("Arial", 12, QFont.Bold))
+        self.manage_btn.setFont(QFont("Segoe UI", 12, QFont.Bold))
         self.manage_btn.setStyleSheet("""
             QPushButton {
-                background-color: #0066cc;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #0066cc, stop:1 #004499);
                 color: white;
-                padding: 10px 20px;
-                border-radius: 5px;
-                border: none;
+                padding: 12px 24px;
+                border-radius: 10px;
+                border: 2px solid #0055aa;
             }
             QPushButton:hover {
-                background-color: #0052a3;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #0077dd, stop:1 #0055bb);
+                border: 2px solid #0066cc;
+            }
+            QPushButton:pressed {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #004499, stop:1 #003388);
             }
         """)
         self.manage_btn.clicked.connect(self.open_management)
@@ -417,17 +468,24 @@ class FaceRecognitionApp(QMainWindow):
         
         # Cancel registration button (hidden initially)
         self.cancel_reg_btn = QPushButton("Cancel Registration")
-        self.cancel_reg_btn.setFont(QFont("Arial", 12, QFont.Bold))
+        self.cancel_reg_btn.setFont(QFont("Segoe UI", 12, QFont.Bold))
         self.cancel_reg_btn.setStyleSheet("""
             QPushButton {
-                background-color: #cc0000;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #cc0000, stop:1 #990000);
                 color: white;
-                padding: 10px 20px;
-                border-radius: 5px;
-                border: none;
+                padding: 12px 24px;
+                border-radius: 10px;
+                border: 2px solid #aa0000;
             }
             QPushButton:hover {
-                background-color: #a30000;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #dd1111, stop:1 #bb0000);
+                border: 2px solid #cc0000;
+            }
+            QPushButton:pressed {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #990000, stop:1 #880000);
             }
         """)
         self.cancel_reg_btn.clicked.connect(self.cancel_registration)
@@ -438,15 +496,16 @@ class FaceRecognitionApp(QMainWindow):
         
         # === CAMERA + INFO LAYOUT ===
         camera_info_layout = QHBoxLayout()
+        camera_info_layout.setSpacing(20)
         
         # Camera preview
         self.video_label = QLabel()
-        self.video_label.setFixedSize(850, 650)
+        self.video_label.setFixedSize(900, 680)
         self.video_label.setStyleSheet("""
             QLabel {
                 background-color: #0a0a0a;
-                border: 3px solid #00ff00;
-                border-radius: 10px;
+                border: 3px solid rgba(0, 212, 255, 0.5);
+                border-radius: 15px;
             }
         """)
         self.video_label.setAlignment(Qt.AlignCenter)
@@ -455,52 +514,50 @@ class FaceRecognitionApp(QMainWindow):
         
         # Right side - Info panel
         info_panel = QVBoxLayout()
+        info_panel.setSpacing(20)
         
         # Face preview
         self.face_preview_label = QLabel()
-        self.face_preview_label.setFixedSize(280, 280)
+        self.face_preview_label.setFixedSize(300, 300)
         self.face_preview_label.setStyleSheet("""
             QLabel {
                 background-color: #1a1a1a;
-                border: 2px solid #00ff00;
-                border-radius: 10px;
+                border: 3px solid rgba(0, 255, 136, 0.4);
+                border-radius: 15px;
             }
         """)
         self.face_preview_label.setAlignment(Qt.AlignCenter)
         self.face_preview_label.setText("No Face")
         info_panel.addWidget(self.face_preview_label)
         
-        info_panel.addSpacing(20)
-        
         # Name label
         self.name_label = QLabel("Waiting...")
         self.name_label.setAlignment(Qt.AlignCenter)
-        self.name_label.setFont(QFont("Arial", 24, QFont.Bold))
+        self.name_label.setFont(QFont("Segoe UI", 22, QFont.Bold))
         self.name_label.setStyleSheet("""
             QLabel {
                 color: #888;
-                background-color: #1a1a1a;
-                padding: 15px;
-                border-radius: 10px;
-                border: 2px solid #333;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #1a1a1a, stop:1 #2a2a2a);
+                padding: 20px;
+                border-radius: 12px;
+                border: 2px solid rgba(255, 255, 255, 0.1);
             }
         """)
         self.name_label.setWordWrap(True)
         info_panel.addWidget(self.name_label)
         
-        info_panel.addSpacing(10)
-        
         # Check-in/out status
         self.checkinout_label = QLabel("Chưa có ai")
         self.checkinout_label.setAlignment(Qt.AlignCenter)
-        self.checkinout_label.setFont(QFont("Arial", 16, QFont.Bold))
+        self.checkinout_label.setFont(QFont("Segoe UI", 16, QFont.Bold))
         self.checkinout_label.setStyleSheet("""
             QLabel {
-                color: #666;
-                background-color: #1a1a1a;
-                padding: 15px;
-                border-radius: 8px;
-                border: 2px solid #444;
+                color: #888;
+                background-color: rgba(255, 255, 255, 0.05);
+                padding: 18px;
+                border-radius: 12px;
+                border: 2px solid rgba(255, 255, 255, 0.1);
             }
         """)
         self.checkinout_label.setWordWrap(True)
@@ -515,9 +572,38 @@ class FaceRecognitionApp(QMainWindow):
         # Status label
         self.status_label = QLabel("System Ready")
         self.status_label.setAlignment(Qt.AlignCenter)
-        self.status_label.setFont(QFont("Arial", 12))
-        self.status_label.setStyleSheet("color: #00ff00; padding: 5px;")
+        self.status_label.setFont(QFont("Segoe UI", 13, QFont.Bold))
+        self.status_label.setStyleSheet("""
+            QLabel {
+                color: #00ff88;
+                background-color: rgba(0, 255, 136, 0.1);
+                padding: 10px;
+                border-radius: 8px;
+                border: 1px solid rgba(0, 255, 136, 0.3);
+            }
+        """)
         main_layout.addWidget(self.status_label)
+    
+    def update_datetime(self):
+        """Cập nhật ngày giờ hiện tại"""
+        now = datetime.now()
+        date_str = now.strftime("%d/%m/%Y")
+        time_str = now.strftime("%H:%M:%S")
+        day_str = now.strftime("%A")
+        
+        # Chuyển tên ngày sang tiếng Việt
+        day_map = {
+            "Monday": "Thứ Hai",
+            "Tuesday": "Thứ Ba",
+            "Wednesday": "Thứ Tư",
+            "Thursday": "Thứ Năm",
+            "Friday": "Thứ Sáu",
+            "Saturday": "Thứ Bảy",
+            "Sunday": "Chủ Nhật"
+        }
+        day_vn = day_map.get(day_str, day_str)
+        
+        self.datetime_label.setText(f"{day_vn}\n{date_str}\n{time_str}")
     
     def open_management(self):
         """Mở dialog quản lý"""
@@ -648,8 +734,8 @@ class FaceRecognitionApp(QMainWindow):
                     background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
                         stop:0 #1a1a1a, stop:1 #2a2a2a);
                     padding: 20px;
-                    border-radius: 10px;
-                    border: 2px solid #333;
+                    border-radius: 12px;
+                    border: 2px solid rgba(255, 255, 255, 0.1);
                 }
             """)
             
@@ -672,8 +758,8 @@ class FaceRecognitionApp(QMainWindow):
                     background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
                         stop:0 #1a1a1a, stop:1 #2a2a2a);
                     padding: 20px;
-                    border-radius: 10px;
-                    border: 2px solid #333;
+                    border-radius: 12px;
+                    border: 2px solid rgba(255, 255, 255, 0.1);
                 }
             """)
             
@@ -778,8 +864,8 @@ class FaceRecognitionApp(QMainWindow):
                                 self.face_preview_label.setStyleSheet("""
                                     QLabel {
                                         background-color: #1a1a1a;
-                                        border: 2px solid #00ff00;
-                                        border-radius: 10px;
+                                        border: 3px solid rgba(0, 255, 136, 0.6);
+                                        border-radius: 15px;
                                     }
                                 """)
                                 print(f"[SUCCESS] Preview updated! Size: {w_crop}x{h_crop}")
@@ -792,11 +878,12 @@ class FaceRecognitionApp(QMainWindow):
                     self.name_label.setText(detected_name)
                     self.name_label.setStyleSheet("""
                         QLabel {
-                            color: #00ff00;
-                            background-color: #1a3a1a;
-                            padding: 15px;
-                            border-radius: 10px;
-                            border: 2px solid #00ff00;
+                            color: #00ff88;
+                            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                                stop:0 #1a3a2a, stop:1 #2a4a3a);
+                            padding: 20px;
+                            border-radius: 12px;
+                            border: 3px solid #00ff88;
                         }
                     """)
                     
@@ -814,14 +901,15 @@ class FaceRecognitionApp(QMainWindow):
                                 self.firebase_controller.set_active_user(user_id)
                                 self.active_user_on_firebase = user_id
                             
-                            self.checkinout_label.setText(f"CHECK-IN: {detected_name}")
+                            self.checkinout_label.setText(f"✅ CHECK-IN: {detected_name}")
                             self.checkinout_label.setStyleSheet("""
                                 QLabel {
                                     color: white;
-                                    background-color: #2d7a2d;
-                                    padding: 15px;
-                                    border-radius: 8px;
-                                    border: 2px solid #00ff00;
+                                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                                        stop:0 #2d7a2d, stop:1 #3d8a3d);
+                                    padding: 18px;
+                                    border-radius: 12px;
+                                    border: 3px solid #00ff88;
                                 }
                             """)
                         else:
@@ -835,14 +923,15 @@ class FaceRecognitionApp(QMainWindow):
                                     self.firebase_controller.set_active_user(None)
                                     self.active_user_on_firebase = None
                             
-                            self.checkinout_label.setText(f"CHECK-OUT: {detected_name}")
+                            self.checkinout_label.setText(f"❌ CHECK-OUT: {detected_name}")
                             self.checkinout_label.setStyleSheet("""
                                 QLabel {
                                     color: white;
-                                    background-color: #7a2d2d;
-                                    padding: 15px;
-                                    border-radius: 8px;
-                                    border: 2px solid #ff6666;
+                                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                                        stop:0 #7a2d2d, stop:1 #8a3d3d);
+                                    padding: 18px;
+                                    border-radius: 12px;
+                                    border: 3px solid #ff6666;
                                 }
                             """)
                     
@@ -880,8 +969,8 @@ class FaceRecognitionApp(QMainWindow):
                 self.face_preview_label.setStyleSheet("""
                     QLabel {
                         background-color: #1a1a1a;
-                        border: 2px solid #333;
-                        border-radius: 10px;
+                        border: 3px solid rgba(255, 255, 255, 0.1);
+                        border-radius: 15px;
                         color: #888;
                     }
                 """)
@@ -891,10 +980,11 @@ class FaceRecognitionApp(QMainWindow):
                 self.name_label.setStyleSheet("""
                     QLabel {
                         color: #888;
-                        background-color: #1a1a1a;
-                        padding: 15px;
-                        border-radius: 10px;
-                        border: 2px solid #333;
+                        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                            stop:0 #1a1a1a, stop:1 #2a2a2a);
+                        padding: 20px;
+                        border-radius: 12px;
+                        border: 2px solid rgba(255, 255, 255, 0.1);
                     }
                 """)
                 
@@ -902,11 +992,11 @@ class FaceRecognitionApp(QMainWindow):
                 self.checkinout_label.setText("---")
                 self.checkinout_label.setStyleSheet("""
                     QLabel {
-                        color: #666;
-                        background-color: #1a1a1a;
-                        padding: 15px;
-                        border-radius: 8px;
-                        border: 2px solid #444;
+                        color: #888;
+                        background-color: rgba(255, 255, 255, 0.05);
+                        padding: 18px;
+                        border-radius: 12px;
+                        border: 2px solid rgba(255, 255, 255, 0.1);
                     }
                 """)
                 
@@ -935,10 +1025,11 @@ def main():
     app.setStyle("Fusion")
     app.setStyleSheet("""
         QMainWindow {
-            background-color: #1a1a1a;
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                stop:0 #0f0f0f, stop:1 #1a1a1a);
         }
         QWidget {
-            background-color: #1a1a1a;
+            background-color: transparent;
             color: white;
         }
     """)
