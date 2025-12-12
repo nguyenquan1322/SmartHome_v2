@@ -4,6 +4,12 @@ import numpy as np
 import os
 import pickle
 import face_recognition
+try:
+    from PIL import Image as PILImage
+    PIL_AVAILABLE = True
+except ImportError:
+    PIL_AVAILABLE = False
+    print("[WARN] PIL not available - install: pip install Pillow")
 
 
 class FaceRegister:
@@ -30,6 +36,39 @@ class FaceRegister:
                 "names": self.known_names
             }, f)
     
+    # ===========================
+    # FORCE TRUE RGB FOR DLIB
+    # ===========================
+    def to_true_rgb(self, frame):
+        # 1) Ensure numpy uint8
+        if not isinstance(frame, np.ndarray):
+            return None
+        if frame.dtype != np.uint8:
+            frame = frame.astype(np.uint8)
+        
+        # 2) Fix OpenCV GRAY / BGRA / BAD BGR
+        if len(frame.shape) == 2:
+            # Gray → RGB
+            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
+        elif len(frame.shape) == 3:
+            if frame.shape[2] == 4:
+                # BGRA → RGB
+                frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2RGB)
+            elif frame.shape[2] == 3:
+                # BGR → RGB
+                frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            else:
+                frame = frame[:, :, :3].copy()
+                frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        
+        # 3) Dlib chỉ nhận ảnh kiểu OWNDATA + contiguous
+        frame = np.ascontiguousarray(frame, dtype=np.uint8)
+        
+        # 4) FINAL HARD FIX – TẠO ẢNH RGB MỚI 100%
+        rgb_final = frame.copy()
+        
+        return rgb_final
+    
     def train_face_continuous(self, name, camera_manager, callback=None, cancel_flag=None):
         if not name or name.strip() == "":
             return False, "Name empty!"
@@ -49,8 +88,33 @@ class FaceRegister:
                 return False, "Cancelled"
             
             ret, frame = camera_manager.read_frame()
-            if not ret:
+            if not ret or frame is None:
                 return False, "Camera error!"
+            
+            # ULTIMATE FIX: Save to file and load with face_recognition
+            import tempfile
+            import os
+            
+            try:
+                # Save frame to temp file
+                with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as tmp:
+                    tmp_path = tmp.name
+                
+                # Write BGR frame (OpenCV format)
+                cv2.imwrite(tmp_path, frame)
+                
+                # Load with face_recognition - dlib-compatible
+                rgb = face_recognition.load_image_file(tmp_path)
+                
+                # Delete temp file
+                try:
+                    os.remove(tmp_path)
+                except:
+                    pass
+            except Exception as e:
+                print(f"[ERROR] File conversion failed: {e}")
+                frame_count += 1
+                continue
             
             frame_count += 1
             progress = f"{len(encodings)}/{TARGET}"
@@ -61,15 +125,27 @@ class FaceRegister:
                 continue
             
             # Detect + encode
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            locs = face_recognition.face_locations(rgb, model="hog")
+            try:
+                # Face detection - simple method
+                locs = face_recognition.face_locations(rgb, model="hog")
+            except Exception as e:
+                if callback:
+                    callback(len(encodings), TARGET, frame, None, f"{progress} - Error")
+                continue
             
             if not locs:
                 if callback:
                     callback(len(encodings), TARGET, frame, None, f"{progress} - No face")
                 continue
             
-            encs = face_recognition.face_encodings(rgb, locs)
+            try:
+                encs = face_recognition.face_encodings(rgb, locs)
+            except Exception as e:
+                print(f"[ERROR] Face encoding failed in register: {e}")
+                if callback:
+                    callback(len(encodings), TARGET, frame, None, f"{progress} - Error")
+                continue
+            
             if encs:
                 encodings.append(encs[0])
                 
@@ -113,4 +189,116 @@ class FaceRegister:
     
     def get_registered_names(self):
         return list(set(self.known_names))
+    
+    def _validate_and_convert_frame(self, frame):
+        """Force convert frame sang RGB uint8 - cứng rắn nhất có thể"""
+        if frame is None or frame.size == 0:
+            return None
+        
+        try:
+            # Step 1: Ensure it's a numpy array
+            if not isinstance(frame, np.ndarray):
+                return None
+            
+            # Step 2: Normalize to [0, 255] range first
+            if frame.dtype == np.float32 or frame.dtype == np.float64:
+                # Float image - normalize to [0, 255]
+                if frame.max() <= 1.0:
+                    frame = (frame * 255).astype(np.uint8)
+                else:
+                    frame = np.clip(frame, 0, 255).astype(np.uint8)
+            elif frame.dtype != np.uint8:
+                # Other integer types
+                if frame.max() > 255 or frame.min() < 0:
+                    frame = np.clip(frame, 0, 255)
+                frame = frame.astype(np.uint8)
+            
+            # Step 3: Handle shape - try multiple conversion methods
+            rgb = None
+            
+            if len(frame.shape) == 2:
+                # Grayscale -> RGB
+                try:
+                    rgb = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
+                except:
+                    # Manual conversion if cv2 fails
+                    rgb = np.stack([frame, frame, frame], axis=2)
+            elif len(frame.shape) == 3:
+                if frame.shape[2] == 1:
+                    # Single channel -> RGB
+                    try:
+                        rgb = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
+                    except:
+                        rgb = np.repeat(frame, 3, axis=2)
+                elif frame.shape[2] == 3:
+                    # 3 channels - try BGR->RGB
+                    try:
+                        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    except Exception as e1:
+                        # If BGR conversion fails, try direct copy
+                        try:
+                            rgb = frame.copy()
+                            # Verify it's valid RGB by checking values
+                            if rgb.max() > 255 or rgb.min() < 0:
+                                rgb = np.clip(rgb, 0, 255).astype(np.uint8)
+                        except Exception as e2:
+                            print(f"[ERROR] Both BGR conversion and copy failed: {e1}, {e2}")
+                            return None
+                elif frame.shape[2] == 4:
+                    # RGBA -> RGB
+                    try:
+                        rgb = cv2.cvtColor(frame, cv2.COLOR_BGRA2RGB)
+                    except:
+                        # Manual conversion: extract RGB channels
+                        rgb = frame[:, :, :3].copy()
+                        try:
+                            rgb = cv2.cvtColor(rgb, cv2.COLOR_BGR2RGB)
+                        except:
+                            pass  # Assume already RGB
+                else:
+                    # Unknown channels - extract first 3 channels
+                    rgb = frame[:, :, :3].copy()
+                    try:
+                        rgb = cv2.cvtColor(rgb, cv2.COLOR_BGR2RGB)
+                    except:
+                        pass  # Assume already RGB
+            else:
+                return None
+            
+            # Step 4: Final validation and force uint8
+            if rgb is None:
+                return None
+            
+            if len(rgb.shape) != 3 or rgb.shape[2] != 3:
+                return None
+            
+            # Force uint8 and clip
+            if rgb.dtype != np.uint8:
+                rgb = rgb.astype(np.uint8)
+            
+            # Ensure values are in [0, 255]
+            rgb = np.clip(rgb, 0, 255).astype(np.uint8)
+            
+            # CRITICAL FIX: Force create completely new array with correct layout
+            # face_recognition is very picky about memory layout - create fresh array
+            rgb_final = np.empty((rgb.shape[0], rgb.shape[1], 3), dtype=np.uint8)
+            rgb_final[:, :, 0] = rgb[:, :, 0]
+            rgb_final[:, :, 1] = rgb[:, :, 1]
+            rgb_final[:, :, 2] = rgb[:, :, 2]
+            
+            # Final validation
+            if rgb_final.dtype != np.uint8 or len(rgb_final.shape) != 3 or rgb_final.shape[2] != 3:
+                return None
+            
+            # Verify it's truly contiguous
+            if not rgb_final.flags['C_CONTIGUOUS']:
+                rgb_final = np.ascontiguousarray(rgb_final, dtype=np.uint8)
+            
+            return rgb_final
+            
+        except Exception as e:
+            print(f"[ERROR] Force convert failed: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
 

@@ -8,6 +8,7 @@ HỆ THỐNG NHẬN DIỆN KHUÔN MẶT - SIMPLE VERSION
 
 import sys
 import cv2
+import numpy as np
 import time
 import os
 import shutil
@@ -15,7 +16,7 @@ from datetime import datetime
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QLineEdit, QMessageBox, QDialog, QListWidget,
-    QListWidgetItem, QDialogButtonBox
+    QListWidgetItem, QDialogButtonBox, QComboBox
 )
 from PyQt5.QtCore import QTimer, Qt, pyqtSignal, QThread
 from PyQt5.QtGui import QImage, QPixmap, QFont
@@ -32,6 +33,139 @@ try:
 except ImportError:
     FIREBASE_AVAILABLE = False
     print("[INFO] Firebase not available. Install: pip install requests")
+
+
+class CameraSelectionDialog(QDialog):
+    """Dialog chọn camera"""
+    def __init__(self, camera_manager, parent=None):
+        super().__init__(parent)
+        self.camera_manager = camera_manager
+        self.selected_camera = None
+        self.setWindowTitle("Chọn Camera")
+        self.setFixedSize(450, 300)
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #1a1a1a;
+            }
+            QLabel {
+                color: white;
+                font-size: 14px;
+            }
+            QComboBox {
+                padding: 10px;
+                border: 2px solid #444;
+                border-radius: 8px;
+                background-color: #2b2b2b;
+                color: white;
+                font-size: 14px;
+            }
+            QComboBox:hover {
+                border: 2px solid #0066cc;
+            }
+            QComboBox::drop-down {
+                border: none;
+            }
+            QComboBox QAbstractItemView {
+                background-color: #2b2b2b;
+                color: white;
+                selection-background-color: #0066cc;
+                border: 1px solid #444;
+            }
+            QPushButton {
+                background-color: #0066cc;
+                color: white;
+                padding: 10px 24px;
+                border-radius: 8px;
+                border: none;
+                font-size: 14px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #0052a3;
+            }
+            QPushButton:pressed {
+                background-color: #004499;
+            }
+        """)
+        
+        layout = QVBoxLayout()
+        layout.setSpacing(20)
+        
+        # Title
+        title = QLabel("📷 Chọn Camera")
+        title.setFont(QFont("Segoe UI", 18, QFont.Bold))
+        title.setStyleSheet("color: #00d4ff; padding: 10px;")
+        title.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title)
+        
+        # Info label
+        info_label = QLabel("Chọn camera bạn muốn sử dụng:")
+        info_label.setStyleSheet("color: #aaa; padding: 5px;")
+        layout.addWidget(info_label)
+        
+        # Camera combo box
+        self.camera_combo = QComboBox()
+        self.camera_combo.setFont(QFont("Segoe UI", 12))
+        
+        # Tìm tất cả camera
+        cameras = self.camera_manager.detect_available_cameras(max_cameras=10)
+        
+        if not cameras:
+            self.camera_combo.addItem("❌ Không tìm thấy camera nào", -1)
+            self.camera_combo.setEnabled(False)
+        else:
+            for cam_id in cameras:
+                try:
+                    info = self.camera_manager.get_camera_info(cam_id)
+                    if cam_id == 0:
+                        self.camera_combo.addItem(f"📹 Camera {cam_id} (Mặc định) - {info}", cam_id)
+                    else:
+                        self.camera_combo.addItem(f"📹 Camera {cam_id} - {info}", cam_id)
+                except:
+                    if cam_id == 0:
+                        self.camera_combo.addItem(f"📹 Camera {cam_id} (Mặc định)", cam_id)
+                    else:
+                        self.camera_combo.addItem(f"📹 Camera {cam_id}", cam_id)
+        
+        layout.addWidget(self.camera_combo)
+        
+        # Note
+        note_label = QLabel("💡 Tip: Camera ngoài thường có số cao hơn (Camera 1, 2, 3...)")
+        note_label.setStyleSheet("color: #888; font-size: 11px; padding: 5px;")
+        note_label.setWordWrap(True)
+        layout.addWidget(note_label)
+        
+        layout.addStretch()
+        
+        # Buttons
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+        
+        cancel_btn = QPushButton("Hủy")
+        cancel_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #666;
+            }
+            QPushButton:hover {
+                background-color: #777;
+            }
+        """)
+        cancel_btn.clicked.connect(self.reject)
+        btn_layout.addWidget(cancel_btn)
+        
+        ok_btn = QPushButton("Chọn")
+        ok_btn.clicked.connect(self.accept)
+        btn_layout.addWidget(ok_btn)
+        
+        layout.addLayout(btn_layout)
+        
+        self.setLayout(layout)
+    
+    def get_selected_camera(self):
+        """Lấy camera đã chọn"""
+        if self.camera_combo.currentData() is not None:
+            return self.camera_combo.currentData()
+        return 0
 
 
 class PasswordDialog(QDialog):
@@ -441,6 +575,33 @@ class FaceRecognitionApp(QMainWindow):
         
         header_layout.addSpacing(15)
         
+        # Change Camera button
+        self.change_camera_btn = QPushButton("📷 Đổi Camera")
+        self.change_camera_btn.setFont(QFont("Segoe UI", 11, QFont.Bold))
+        self.change_camera_btn.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #00aaff, stop:1 #0088cc);
+                color: white;
+                padding: 10px 20px;
+                border-radius: 10px;
+                border: 2px solid #0099dd;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #00bbff, stop:1 #0099dd);
+                border: 2px solid #00aaff;
+            }
+            QPushButton:pressed {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #0088cc, stop:1 #0077bb);
+            }
+        """)
+        self.change_camera_btn.clicked.connect(self.change_camera)
+        header_layout.addWidget(self.change_camera_btn)
+        
+        header_layout.addSpacing(10)
+        
         # Management button
         self.manage_btn = QPushButton("Management")
         self.manage_btn.setFont(QFont("Segoe UI", 12, QFont.Bold))
@@ -767,30 +928,105 @@ class FaceRecognitionApp(QMainWindow):
             if self.management_dialog:
                 self.management_dialog.show()
     
-    def auto_start(self):
-        """Tự động khởi động camera"""
-        self.camera_manager.detect_available_cameras()
+    def change_camera(self):
+        """Đổi camera"""
+        # Đóng camera hiện tại
+        if self.timer.isActive():
+            self.timer.stop()
+        self.camera_manager.release()
         
-        camera_opened = False
-        if self.camera_manager.available_cameras:
-            camera_id = self.camera_manager.available_cameras[0]
-            camera_opened = self.camera_manager.open_camera(camera_id)
+        # Hiển thị dialog chọn camera
+        dialog = CameraSelectionDialog(self.camera_manager, self)
+        if dialog.exec_() == QDialog.Accepted:
+            camera_id = dialog.get_selected_camera()
+            if camera_id is not None and camera_id >= 0:
+                self.open_camera_with_id(camera_id)
+            else:
+                QMessageBox.warning(self, "Lỗi", "Không thể chọn camera này!")
         else:
-            camera_opened = self.camera_manager.open_camera(0)
+            # Nếu hủy, mở lại camera cũ
+            if self.camera_manager.available_cameras:
+                self.open_camera_with_id(self.camera_manager.camera_index)
+    
+    def open_camera_with_id(self, camera_id):
+        """Mở camera với ID cụ thể"""
+        camera_opened = self.camera_manager.open_camera(camera_id)
         
         if camera_opened:
             self.timer.start(16)  # 60 FPS
-            self.status_label.setText("Camera running - Recognition ON")
-            self.status_label.setStyleSheet("color: #00ff00; padding: 5px;")
+            self.status_label.setText(f"✅ Camera {camera_id} đang chạy - Recognition ON")
+            self.status_label.setStyleSheet("""
+                QLabel {
+                    color: #00ff88;
+                    background-color: rgba(0, 255, 136, 0.1);
+                    padding: 10px;
+                    border-radius: 8px;
+                    border: 1px solid rgba(0, 255, 136, 0.3);
+                }
+            """)
         else:
-            self.status_label.setText("❌ Failed to open camera")
-            self.status_label.setStyleSheet("color: #ff0000; padding: 5px;")
+            self.status_label.setText(f"❌ Không thể mở Camera {camera_id}")
+            self.status_label.setStyleSheet("""
+                QLabel {
+                    color: #ff0000;
+                    background-color: rgba(255, 0, 0, 0.1);
+                    padding: 10px;
+                    border-radius: 8px;
+                    border: 1px solid rgba(255, 0, 0, 0.3);
+                }
+            """)
+            QMessageBox.warning(
+                self, "Lỗi Camera", 
+                f"Không thể mở Camera {camera_id}!\n\n"
+                "Kiểm tra:\n"
+                "- Camera đã được kết nối chưa?\n"
+                "- Camera đang được ứng dụng khác sử dụng?\n"
+                "- Thử chọn camera khác"
+            )
+    
+    def auto_start(self):
+        """Tự động khởi động camera - Hiển thị dialog chọn camera"""
+        # Tìm tất cả camera
+        self.camera_manager.detect_available_cameras(max_cameras=10)
+        
+        # Hiển thị dialog chọn camera
+        dialog = CameraSelectionDialog(self.camera_manager, self)
+        if dialog.exec_() == QDialog.Accepted:
+            camera_id = dialog.get_selected_camera()
+            if camera_id is not None and camera_id >= 0:
+                self.open_camera_with_id(camera_id)
+            else:
+                # Fallback: thử camera đầu tiên
+                if self.camera_manager.available_cameras:
+                    self.open_camera_with_id(self.camera_manager.available_cameras[0])
+                else:
+                    self.open_camera_with_id(0)
+        else:
+            # Nếu hủy, thử camera đầu tiên
+            if self.camera_manager.available_cameras:
+                self.open_camera_with_id(self.camera_manager.available_cameras[0])
+            else:
+                self.open_camera_with_id(0)
     
     def update_frame(self):
         """Cập nhật frame - State machine cho recognition"""
         ret, frame = self.camera_manager.read_frame()
         if not ret or frame is None:
             self.video_label.setText("Camera Error")
+            return
+        
+        # Validate frame format
+        if frame.size == 0 or len(frame.shape) < 2:
+            return
+        
+        # Ensure frame is valid numpy array
+        try:
+            if not isinstance(frame, np.ndarray):
+                return
+            if frame.dtype != np.uint8:
+                frame = frame.astype(np.uint8)
+        except Exception as e:
+            print(f"[ERROR] Frame validation failed: {e}")
             return
         
         # Calculate FPS
@@ -816,7 +1052,13 @@ class FaceRecognitionApp(QMainWindow):
         # STATE MACHINE
         if self.recognition_state == "IDLE":
             # Đang nhận diện
-            display_frame, face_info_list = self.face_recognizer.process_frame(frame.copy())
+            try:
+                display_frame, face_info_list = self.face_recognizer.process_frame(frame.copy())
+            except Exception as e:
+                print(f"[ERROR] Face recognition failed: {e}")
+                # Fallback: just display the frame without recognition
+                display_frame = frame.copy()
+                face_info_list = []
             
             if len(face_info_list) > 0:
                 face_info = face_info_list[0]
